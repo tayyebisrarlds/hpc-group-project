@@ -6,19 +6,7 @@
 #include <time.h>
 
 /*
-  Computes a 2-norm of a vector v.
-*/
-static double vector_norm(double* v, int n) {
-
-    double sum_square = 0.0;
-    for (int i = 0; i < n; i++)
-        sum_square += v[i] * v[i];
-
-    return sqrt(sum_square);
-}
-
-/*
-  Computes a 2-norm of Ax-b for a local segment.
+  Computes the squared 2-norm of Ax-b for the local rows (summed across ranks with MPI_Allreduce).
 */
 static double residual_norm(double* A, double* x, double* b, int local_n, int n) {
 
@@ -26,9 +14,10 @@ static double residual_norm(double* A, double* x, double* b, int local_n, int n)
 
     for (int i = 0; i < local_n; i++) {
         double Ax_i = 0.0;
+        const double* A_row = A + (size_t)i * n; // size_t: i*n overflows int for large local blocks
 
         for (int j = 0; j < n; j++)
-            Ax_i += A[i * n + j] * x[j];
+            Ax_i += A_row[j] * x[j];
 
         double r = Ax_i - b[i];
         sum_square += r * r;
@@ -68,12 +57,13 @@ static void jacobi(double* A, double* b, double* x, int n, int local_n,
     for (iter = 0; iter < max_iter; iter++) {
         for (int i = 0; i < local_n; i++) {
             int global_i = offset + i;
+            const double* A_row = A + (size_t)i * n;
 
             double sigma = 0.0;
             for (int j = 0; j < n; j++)
                 if (j != global_i)
-                    sigma += A[i * n + j] * x[j];
-            x_new[i] = (b[i] - sigma) / A[i * n + global_i];
+                    sigma += A_row[j] * x[j];
+            x_new[i] = (b[i] - sigma) / A_row[global_i];
         }
 
         MPI_Allgatherv(x_new, local_n, MPI_DOUBLE, x, row_counts, first, MPI_DOUBLE, MPI_COMM_WORLD);
@@ -161,7 +151,7 @@ int main(int argc, char* argv[]) {
     MPI_Barrier(MPI_COMM_WORLD);
     double start_time = MPI_Wtime();
 
-    unsigned int seed = 12345;
+    unsigned int seed = 0; // same seed as the serial code (instructor: retain seed = 0)
 
     generate_system(local_A, local_b, n, seed,  margin, offset, local_n);
 
@@ -178,7 +168,7 @@ int main(int argc, char* argv[]) {
     // calculate timing
     double runtime = MPI_Wtime() - start_time;
     if (rank == 0) {
-        printf("Runtime: %f seconds\n", runtime);
+        printf("Total run time:     %f seconds\n", runtime); // job script greps "Total run time"
     }
 
     // freedom    
